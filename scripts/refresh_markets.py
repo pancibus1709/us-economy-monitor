@@ -136,6 +136,14 @@ def invesco_holdings():
     return out, d.get("effectiveBusinessDate", "")
 
 
+def published_qqq():
+    """Nasdaq-100 members and weights from the published markets-data.js, for when Invesco's feed breaks."""
+    t = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "markets-data.js")).read()
+    d = json.loads(t[t.index("{"):t.rindex("}") + 1])
+    return {s: {"name": r["n"], "w": r["w"]["qqq"]} for s, r in d.get("stocks", {}).items()
+            if isinstance(r.get("w"), dict) and "qqq" in r["w"]}
+
+
 def wiki_gics():
     page = get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", agent="us-economy-monitor/1.0").decode()
     table = page[page.index('id="constituents"'):]
@@ -244,7 +252,18 @@ def main():
     print("holdings", flush=True)
     spy, spy_asof = ssga_holdings("spy")
     dia, _ = ssga_holdings("dia")
-    qqq, _ = invesco_holdings()
+    try:
+        qqq, _ = invesco_holdings()
+        if len(qqq) < 90:
+            raise ValueError(f"only {len(qqq)} QQQ holdings")
+    except Exception as e:  # noqa: BLE001
+        # Invesco changes its feed without notice (30 Nov 2026: weight field renamed). Nasdaq-100 membership
+        # changes rarely, so keep the last published members and weights rather than lose the whole close.
+        qqq = published_qqq()
+        print(f"  QQQ holdings feed failed ({type(e).__name__}: {e}); kept {len(qqq)} published "
+              "Nasdaq-100 members and weights. FIX invesco_holdings().", flush=True)
+        if len(qqq) < 90:
+            raise
     held = {"spy": spy, "qqq": qqq, "dia": dia}
     gics = wiki_gics()
     for k, v in GICS_EXTRA.items():
