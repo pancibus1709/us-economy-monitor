@@ -1,0 +1,66 @@
+name: Heartbeat
+
+# Starts "Refresh data" about every 28 minutes, from 6:45 am to 10:50 pm Eastern.
+#
+# Why this exists: GitHub's own scheduler starts only 1 to 3 of the 34 runs a day that refresh.yml asks
+# for (counted 26 Nov to 7 Dec 2026), so headlines and crypto sat for many hours between runs. This job
+# is a timer that does not depend on that scheduler: it waits, starts a refresh, and repeats. A job may
+# run for six hours at most, so after about five hours it starts its own successor and ends.
+#
+# The schedule below only restarts the chain if it ever breaks. A start that finds a heartbeat already
+# running ends at once, so there is never more than one.
+#
+# To stop it: Actions, "Heartbeat", "Disable workflow", then cancel the run in progress.
+# To start it: Actions, "Heartbeat", "Run workflow".
+
+on:
+  schedule:
+    - cron: '7 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      handoff:
+        description: 'Set by a heartbeat that is handing over to its successor. Leave empty.'
+        required: false
+        default: ''
+
+permissions:
+  actions: write
+
+jobs:
+  beat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - name: Start a refresh every 28 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HANDOFF: ${{ github.event.inputs.handoff }}
+        run: |
+          flows="repos/$GITHUB_REPOSITORY/actions/workflows"
+          # Heartbeats in progress that started before this one. The oldest keeps going, so two never run side by side.
+          older() {
+            gh api "$flows/heartbeat.yml/runs?status=in_progress&per_page=30" \
+              --jq "[.workflow_runs[] | select(.id < $GITHUB_RUN_ID)] | length" 2>/dev/null || echo 0
+          }
+          # A successor skips the first check: the heartbeat that started it is still finishing.
+          if [ -z "$HANDOFF" ] && [ "$(older)" -gt 0 ]; then
+            echo "A heartbeat is already running. Nothing to do."
+            exit 0
+          fi
+          end=$(( $(date +%s) + 300 * 60 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            sleep 1680
+            if [ "$(older)" -gt 0 ]; then
+              echo "An older heartbeat is running. Leaving it to carry on."
+              exit 0
+            fi
+            now=$(TZ=America/New_York date +%H%M)
+            if [ "$now" \> "0644" ] && [ "$now" \< "2251" ]; then
+              gh api -X POST "$flows/refresh.yml/dispatches" -f ref=gh-pages \
+                && echo "$now Eastern: started a refresh" || echo "$now Eastern: could not start a refresh"
+            else
+              echo "$now Eastern: outside refresh hours"
+            fi
+          done
+          gh api -X POST "$flows/heartbeat.yml/dispatches" -f ref=gh-pages -f 'inputs[handoff]=yes'
+          echo "Handed over to the next heartbeat."

@@ -63,6 +63,12 @@ GICS_EXTRA = {
     "TRI": {"sector": "Industrials", "sub": "Research & Consulting Services"},
 }
 
+# Yahoo's sector names, mapped to GICS sectors. Used only for a company no other source has classified yet.
+YAHOO_SECTOR = {"Technology": "Information Technology", "Financial Services": "Financials", "Consumer Cyclical": "Consumer Discretionary",
+                "Consumer Defensive": "Consumer Staples", "Healthcare": "Health Care", "Basic Materials": "Materials",
+                "Communication Services": "Communication Services", "Industrials": "Industrials", "Energy": "Energy",
+                "Utilities": "Utilities", "Real Estate": "Real Estate"}
+
 SPREADS = [
     ("hy", "BAMLH0A0HYM2", "High yield"),
     ("ig", "BAMLC0A0CM", "Investment grade"),
@@ -142,6 +148,49 @@ def published_qqq():
     d = json.loads(t[t.index("{"):t.rindex("}") + 1])
     return {s: {"name": r["n"], "w": r["w"]["qqq"]} for s, r in d.get("stocks", {}).items()
             if isinstance(r.get("w"), dict) and "qqq" in r["w"]}
+
+
+def published_gics():
+    """Name, sector and sub-industry of every company in the published markets-data.js."""
+    try:
+        t = open(OUT).read()
+        d = json.loads(t[t.index("{"):t.rindex("}") + 1])
+        return {s: {"name": r["n"], "sector": d["sectors"][r["s"]], "sub": r["sub"]} for s, r in d.get("stocks", {}).items()}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def yahoo_gics(symbol):
+    """Sector and industry from Yahoo's symbol search. Yahoo's industry names are close to GICS sub-industries, not identical."""
+    s = symbol.replace(".", "-")
+    d = json.loads(get(f"https://query2.finance.yahoo.com/v1/finance/search?q={urllib.request.quote(s)}&quotesCount=6&newsCount=0", tries=2))
+    q = next(q for q in d["quotes"] if q.get("symbol") == s and q.get("quoteType") == "EQUITY")
+    return {"name": q.get("longname") or q.get("shortname") or symbol, "sector": YAHOO_SECTOR[q["sector"]], "sub": q["industry"].replace("\u2014", ": ")}
+
+
+def classify(symbols, gics):
+    """Fill in companies Wikipedia's table does not list. Returns the symbols that still have no classification.
+
+    A company can join an index days before Wikipedia lists it. On 4 Dec 2026 two new S&P 500 members (RKT, SN)
+    stopped every market close for a week, because the script gave up. Now the published copy is tried, then
+    Yahoo; a company nothing can classify is left out of this close and named in the run summary.
+    """
+    missing = [s for s in symbols if s not in gics]
+    if not missing:
+        return []
+    known = published_gics()
+    for s in missing:
+        if s in known:
+            gics[s] = known[s]
+            continue
+        try:
+            gics[s] = yahoo_gics(s)
+            print(f"note: {s} is not in Wikipedia's S&P 500 table or GICS_EXTRA; classified from Yahoo as "
+                  f"{gics[s]['sector']} / {gics[s]['sub']}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"note: {s} has no sector classification ({type(e).__name__}) and is left out of this close. "
+                  "Add it to GICS_EXTRA.", flush=True)
+    return [s for s in missing if s not in gics]
 
 
 def wiki_gics():
@@ -260,18 +309,26 @@ def main():
         # Invesco changes its feed without notice (30 Nov 2026: weight field renamed). Nasdaq-100 membership
         # changes rarely, so keep the last published members and weights rather than lose the whole close.
         qqq = published_qqq()
-        print(f"  QQQ holdings feed failed ({type(e).__name__}: {e}); kept {len(qqq)} published "
+        print(f"note: QQQ holdings feed failed ({type(e).__name__}: {e}); kept {len(qqq)} published "
               "Nasdaq-100 members and weights. FIX invesco_holdings().", flush=True)
         if len(qqq) < 90:
             raise
     held = {"spy": spy, "qqq": qqq, "dia": dia}
-    gics = wiki_gics()
+    try:
+        gics = wiki_gics()
+        if len(gics) < 450:
+            raise ValueError(f"only {len(gics)} rows")
+    except Exception as e:  # noqa: BLE001
+        gics = {}
+        print(f"note: Wikipedia's S&P 500 table could not be read ({type(e).__name__}: {e}); "
+              "sectors come from the published copy", flush=True)
     for k, v in GICS_EXTRA.items():
         gics.setdefault(k, v)
     symbols = sorted(set(spy) | set(qqq) | set(dia))
-    missing = [s for s in symbols if s not in gics]
-    if missing:
+    missing = classify(symbols, gics)
+    if len(missing) > 5:
         sys.exit("No GICS classification for: " + ", ".join(missing) + ". Add them to GICS_EXTRA.")
+    symbols = [s for s in symbols if s not in missing]
     bad = sorted({gics[s]["sector"] for s in symbols} - set(SECTORS))
     if bad:
         sys.exit("Unknown sector names: " + ", ".join(bad))
