@@ -65,8 +65,16 @@ On a computer: `python3 scripts/refresh.py --all`, then commit the data files th
 
 ## Things to know
 
-- If GitHub's scheduler keeps skipping runs, the job needs a second way to be started. The page header
-  flags any data set that is overdue.
+- GitHub's scheduler keeps skipping runs: 1 to 3 a day started out of 34, counted 26 Nov to 7 Dec 2026.
+  `.github/workflows/heartbeat.yml` is the second way the job is started. It is a timer that runs on
+  GitHub, starts "Refresh data" about every 28 minutes during refresh hours, and starts its own successor
+  every five hours. If refreshes stop: Actions, "Heartbeat", "Run workflow". The page header flags any
+  data set that is overdue.
+- A company can join an index days before Wikipedia's S&P 500 table lists it. On 4 Dec 2026 that stopped
+  every market close for a week (RKT and SN). `refresh_markets.py` now takes such a company's sector from
+  the published copy, then from Yahoo, and only leaves it out if neither knows it. Each case is a `NOTE`
+  in the run summary and a yellow warning on the run. More than five unclassified companies still stops
+  the close, because that means a source is broken, not that an index changed.
 - GitHub switches scheduled jobs off in a public repository after 60 days without activity. This job
   commits several times a day, which should count as activity, but GitHub does not define the term. If
   the job ever stops: Actions, "Refresh data", "Enable workflow" turns it back on.

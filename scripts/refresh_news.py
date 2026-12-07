@@ -49,7 +49,7 @@ FEEDS = [
     ("AI", "Financial Times", "https://www.ft.com/artificial-intelligence?format=rss"),
     ("Crypto", "Bloomberg", "https://feeds.bloomberg.com/crypto/news.rss"),
     ("Crypto", "Financial Times", "https://www.ft.com/cryptofinance?format=rss"),
-    ("Crypto", "CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
+    ("Crypto", "CoinDesk", "https://feeds.feedburner.com/CoinDesk"),
     ("Crypto", "The Block", "https://www.theblock.co/rss.xml"),
     ("Crypto", "Decrypt", "https://decrypt.co/feed"),
 ]

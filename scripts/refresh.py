@@ -239,6 +239,11 @@ def run(name):
         return False, f"check failed ({e!r}), published copy kept"
     if held:
         note += "; HELD: " + "; ".join(held)
+    notes = [l.strip()[5:].strip() for l in out.splitlines() if l.strip().startswith("note:")]
+    if notes:  # the file is good, but a person should look at something
+        note += "; NOTE: " + "; ".join(notes)
+        for n in notes:
+            print(f"::warning title=Refresh note: {name}::{n}")
     return True, note
 
 
